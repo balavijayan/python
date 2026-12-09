@@ -29,7 +29,7 @@ jobs:
           WIZ_CLIENT_ID: ${{ secrets.WIZ_CLIENT_ID }}
           WIZ_CLIENT_SECRET: ${{ secrets.WIZ_CLIENT_SECRET }}
         run: |
-          curl -o wizcli https://wiz.io
+          curl -fLsS https://downloads.wiz.io/wizcli/latest/linux/wizcli -o wizcli
           chmod +x wizcli
           sudo mv wizcli /usr/local/bin/wizcli
           wizcli auth --id "$WIZ_CLIENT_ID" --secret "$WIZ_CLIENT_SECRET"
