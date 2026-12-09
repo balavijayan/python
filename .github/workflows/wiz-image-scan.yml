@@ -1,69 +1,44 @@
-
-name: Wiz CLI Image Assessment
+name: Build, Scan with Wiz, and Push Image
 
 on:
-  workflow_run:
-    workflows: ["Docker Image Build"]
-    types:
-      - completed
-    branches:
-      - main
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
 
-permissions:
-  contents: read
-  actions: read
+env:
+  IMAGE_NAME: your-org/your-app
 
 jobs:
-  wiz-image-scan:
-    if: github.event.workflow_run.conclusion == 'success'
+  build-scan-push:
     runs-on: ubuntu-latest
-
     steps:
-      # Checkout the same commit used for the build
-      - name: Checkout Repository
+      - name: Checkout and setup
         uses: actions/checkout@v4
+      - name: Set up Docker Buildx & Build locally
+        uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
 
-      # Download image from build workflow
-      - name: Download Docker Image Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: vulnerable-docker-image
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ github.event.workflow_run.id }}
-
-      # Load Docker image
-      - name: Load Docker Image
-        run: |
-          docker load -i vulnerable-app.tar
-          docker images
-
-      # Download Wiz CLI
-      - name: Install Wiz CLI
-        run: |
-          curl -fsSL -o wizcli \
-            https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64
-
-          curl -fsSL -o wizcli-sha256 \
-            https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64-sha256
-
-          echo "$(cat wizcli-sha256)  wizcli" | sha256sum -c -
-
-          chmod +x wizcli
-
-      # Authenticate to Wiz
-      - name: Authenticate Wiz CLI
+      - name: Install and Authenticate Wiz CLI
         env:
           WIZ_CLIENT_ID: ${{ secrets.WIZ_CLIENT_ID }}
           WIZ_CLIENT_SECRET: ${{ secrets.WIZ_CLIENT_SECRET }}
         run: |
-          ./wizcli auth \
-            --id "$WIZ_CLIENT_ID" \
-            --secret "$WIZ_CLIENT_SECRET"
+          curl -o wizcli https://wiz.io
+          chmod +x wizcli
+          sudo mv wizcli /usr/local/bin/wizcli
+          wizcli auth --id "$WIZ_CLIENT_ID" --secret "$WIZ_CLIENT_SECRET"
 
-      # Scan Docker image
-      - name: Wiz Container Image Scan
+      - name: Scan Docker image with Wiz CLI
         run: |
-          ./wizcli scan container-image \
-            vulnerable-app:${{ github.event.workflow_run.head_sha }}
+          wizcli docker scan --image ${{ env.IMAGE_NAME }}:${{ github.sha }} --tag "repo=${{ github.repository }},branch=${{ github.ref_name }}"
+
+      - name: Push verified image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          # Log in, tag, and push image after passing scan
