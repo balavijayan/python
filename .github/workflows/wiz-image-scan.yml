@@ -1,49 +1,69 @@
-name: Wiz Image Scan
+
+name: Wiz CLI Image Assessment
+
 on:
-  workflow_call:
-    inputs:
-      image-name:
-        required: true
-        type: string
-      dockerfile:
-        type: string
-        default: Dockerfile
-      context:
-        type: string
-        default: .
-    secrets:
-      WIZ_CLIENT_ID:
-        required: true
-      WIZ_CLIENT_SECRET:
-        required: true
+  workflow_run:
+    workflows: ["Docker Image Build"]
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
-  scan:
+  wiz-image-scan:
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      # Checkout the same commit used for the build
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
-      - name: Build image (no push)
-        run: |
-          docker build \
-            -t ${{ inputs.image-name }}:${{ github.sha }} \
-            -f ${{ inputs.dockerfile }} ${{ inputs.context }}
+      # Download image from build workflow
+      - name: Download Docker Image Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vulnerable-docker-image
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
 
-      - name: Download Wiz CLI
+      # Load Docker image
+      - name: Load Docker Image
         run: |
-          curl -L -o wizcli https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64
+          docker load -i vulnerable-app.tar
+          docker images
+
+      # Download Wiz CLI
+      - name: Install Wiz CLI
+        run: |
+          curl -fsSL -o wizcli \
+            https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64
+
+          curl -fsSL -o wizcli-sha256 \
+            https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64-sha256
+
+          echo "$(cat wizcli-sha256)  wizcli" | sha256sum -c -
+
           chmod +x wizcli
-          ./wizcli version
 
-      - name: Authenticate to Wiz
+      # Authenticate to Wiz
+      - name: Authenticate Wiz CLI
         env:
           WIZ_CLIENT_ID: ${{ secrets.WIZ_CLIENT_ID }}
           WIZ_CLIENT_SECRET: ${{ secrets.WIZ_CLIENT_SECRET }}
-        run: ./wizcli auth --id "$WIZ_CLIENT_ID" --secret "$WIZ_CLIENT_SECRET"
-
-      - name: Wiz image scan (security gate)
         run: |
-          ./wizcli docker scan \
-            --image ${{ inputs.image-name }}:${{ github.sha }} \
-            --policy "${{ vars.WIZ_POLICY }}" \
-            --tag github_repo=${{ github.repository }}
+          ./wizcli auth \
+            --id "$WIZ_CLIENT_ID" \
+            --secret "$WIZ_CLIENT_SECRET"
+
+      # Scan Docker image
+      - name: Wiz Container Image Scan
+        run: |
+          ./wizcli scan container-image \
+            vulnerable-app:${{ github.event.workflow_run.head_sha }}
