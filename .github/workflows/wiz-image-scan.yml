@@ -23,22 +23,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build image (do NOT push yet)
-        run: docker build -t ${{ inputs.image-name }}:${{ github.sha }} -f ${{ inputs.dockerfile }} ${{ inputs.context }}
+      - name: Build image (no push)
+        run: |
+          docker build \
+            -t ${{ inputs.image-name }}:${{ github.sha }} \
+            -f ${{ inputs.dockerfile }} ${{ inputs.context }}
 
       - name: Download Wiz CLI
         run: |
-          curl -o wizcli https://downloads.wiz.io/wizcli/latest/wizcli-linux-amd64
+          curl -L -o wizcli https://downloads.wiz.io/v1/wizcli/latest/wizcli-linux-amd64
           chmod +x wizcli
+          ./wizcli version
 
       - name: Authenticate to Wiz
-        run: ./wizcli auth --id "$WIZ_CLIENT_ID" --secret "$WIZ_CLIENT_SECRET"
         env:
           WIZ_CLIENT_ID: ${{ secrets.WIZ_CLIENT_ID }}
           WIZ_CLIENT_SECRET: ${{ secrets.WIZ_CLIENT_SECRET }}
+        run: ./wizcli auth --id "$WIZ_CLIENT_ID" --secret "$WIZ_CLIENT_SECRET"
 
-      - name: Scan image (security gate)
+      - name: Wiz image scan (security gate)
         run: |
           ./wizcli docker scan \
             --image ${{ inputs.image-name }}:${{ github.sha }} \
+            --policy "${{ vars.WIZ_POLICY }}" \
             --tag github_repo=${{ github.repository }}
